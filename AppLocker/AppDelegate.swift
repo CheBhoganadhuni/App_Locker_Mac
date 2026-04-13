@@ -70,13 +70,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             let window = NSWindow(contentViewController: hostingController)
             window.title = "AppLocker Settings"
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-            window.setContentSize(NSSize(width: 480, height: 360))
+            window.setContentSize(NSSize(width: 500, height: 600))
+            window.minSize = NSSize(width: 500, height: 600)
             window.center()
             window.isReleasedWhenClosed = false
             settingsWindow = window
         }
 
-        settingsWindow?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        settingsWindow?.orderFrontRegardless()
     }
 }
