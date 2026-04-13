@@ -3,17 +3,21 @@ import LocalAuthentication
 class AuthManager {
     static let shared = AuthManager()
 
+    private var isRunning = false   // prevents concurrent LAContext evaluations
+
     private init() {}
 
     func authenticate(completion: @escaping (Bool, String?) -> Void) {
-        let context = LAContext()
-        let reason = "Unlock this app with Touch ID or your password"
+        guard !isRunning else { return }
+        isRunning = true
 
+        let context = LAContext()
         context.evaluatePolicy(
             .deviceOwnerAuthentication,
-            localizedReason: reason
-        ) { success, error in
+            localizedReason: "Unlock this app with Touch ID or your password"
+        ) { [weak self] success, error in
             DispatchQueue.main.async {
+                self?.isRunning = false
                 if success {
                     completion(true, nil)
                 } else {

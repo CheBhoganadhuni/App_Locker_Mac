@@ -39,9 +39,13 @@ class OverlayWindowController {
         )
     }
 
+    /// True while the overlay is on screen — used to ignore system-process activations
+    private(set) var isLocked = false
+
     // MARK: - Public API
 
     func showOverlay(appName: String, onUnlock: @escaping () -> Void) {
+        isLocked = true
         content.appName = appName
         content.onUnlock = onUnlock
         content.errorMessage = nil
@@ -57,10 +61,11 @@ class OverlayWindowController {
     }
 
     func hideOverlay() {
+        isLocked = false
         content.isAuthenticating = false
         panels.forEach {
             $0.alphaValue = 0
-            $0.ignoresMouseEvents = true    // pass all events through while hidden
+            $0.ignoresMouseEvents = true
         }
     }
 
