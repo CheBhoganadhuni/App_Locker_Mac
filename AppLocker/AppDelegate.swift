@@ -66,26 +66,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                        name: NSWorkspace.didActivateApplicationNotification, object: nil)
         nc.addObserver(self, selector: #selector(handleAppTermination(_:)),
                        name: NSWorkspace.didTerminateApplicationNotification, object: nil)
-        // Pre-hide locked apps the moment a Space/Stage Manager switch begins —
-        // fires before didActivateApplicationNotification so we beat the compositor.
-        nc.addObserver(self, selector: #selector(handleSpaceChange),
-                       name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
-    }
-
-    /// Called when the user switches Space or Stage Manager group.
-    /// Pre-emptively hides every locked app that is currently running so there
-    /// is no visible frame of content before didActivateApplicationNotification fires.
-    @objc private func handleSpaceChange() {
-        let locked = LockManager.shared.lockedBundleIDs
-        for app in NSWorkspace.shared.runningApplications {
-            guard app.activationPolicy == .regular,
-                  let bid = app.bundleIdentifier,
-                  locked.contains(bid) else { continue }
-            // Skip apps that are already session-unlocked or mid-auth.
-            if sessionUnlockedBundleID == bid { continue }
-            if authInProgressForBundleID == bid { continue }
-            app.hide()
-        }
     }
 
     @objc private func handleAppActivation(_ notification: Notification) {
