@@ -9,12 +9,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var currentOverlayBundleID: String?
     private var sessionUnlockedBundleID: String?
-
-    /// The app we called .hide() on — restored when overlay dismisses
-    private var hiddenLockedApp: NSRunningApplication?
-    /// Prevents the activation fired by our own hide() call from dismissing the overlay
-    private var suppressNextActivation = false
-
     private var cancellables = Set<AnyCancellable>()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -74,57 +68,41 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             bundleID != Bundle.main.bundleIdentifier
         else { return }
 
-        // ── Guard 1: skip activations WE caused by calling app.hide() ──────
-        if suppressNextActivation {
-            suppressNextActivation = false
-            return
-        }
-
-        // ── Guard 2: while overlay is showing, only a real user-initiated
-        //    switch (activationPolicy == .regular) should dismiss it.
-        //    System auth dialogs (SecurityAgent, Touch ID) are .accessory/.prohibited
-        //    and must NOT dismiss the overlay — that was causing the flash. ──
+        // While our overlay is showing, only a genuine user-initiated switch
+        // (activationPolicy == .regular) should be able to dismiss it.
+        // System auth dialogs like SecurityAgent use .accessory or .prohibited
+        // and must never dismiss the overlay — they caused the WhatsApp flash.
         if OverlayWindowController.shared.isLocked && app.activationPolicy != .regular {
             return
         }
 
-        // ── If user switched away from previously unlocked app → re-lock it ─
+        // User switched away from the previously session-unlocked app → re-lock it
         if let unlocked = sessionUnlockedBundleID, unlocked != bundleID {
             sessionUnlockedBundleID = nil
         }
 
-        // ── If overlay is showing for a different app → user switched away ──
+        // Overlay showing for a different app → user navigated away → hide overlay
         if let overlayID = currentOverlayBundleID, overlayID != bundleID {
             currentOverlayBundleID = nil
-            restoreHiddenApp()
             OverlayWindowController.shared.hideOverlay()
         }
 
         guard LockManager.shared.isLocked(bundleID) else { return }
 
-        // Already authenticated this visit → let them in without re-prompting
+        // Already authenticated this session-visit → let them use the app
         if sessionUnlockedBundleID == bundleID { return }
 
-        // ── Show lock ──────────────────────────────────────────────────────
+        // Show overlay + auto-trigger Touch ID
         let appName = app.localizedName ?? bundleID
         currentOverlayBundleID = bundleID
-
-        // Hide the app immediately so its content is never on screen.
-        // suppressNextActivation prevents the resulting activation of another
-        // app from accidentally dismissing our overlay.
-        suppressNextActivation = true
-        hiddenLockedApp = app
-        app.hide()
-
         print("[AppLocker] Locking \(bundleID)")
 
         OverlayWindowController.shared.showOverlay(appName: appName) { [weak self] in
             guard let self else { return }
-            print("[AppLocker] Auth succeeded — restoring \(bundleID)")
+            print("[AppLocker] Auth succeeded — unlocking \(bundleID)")
             self.sessionUnlockedBundleID = bundleID
             self.currentOverlayBundleID = nil
-            self.restoreHiddenApp()                      // bring app back first
-            OverlayWindowController.shared.hideOverlay() // then hide our overlay
+            OverlayWindowController.shared.hideOverlay()
         }
     }
 
@@ -138,15 +116,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         print("[AppLocker] Locked app terminated — hiding overlay")
         currentOverlayBundleID = nil
         sessionUnlockedBundleID = nil
-        hiddenLockedApp = nil
         OverlayWindowController.shared.hideOverlay()
-    }
-
-    // MARK: - Helpers
-
-    private func restoreHiddenApp() {
-        hiddenLockedApp?.unhide()
-        hiddenLockedApp = nil
     }
 
     // MARK: - Settings Window

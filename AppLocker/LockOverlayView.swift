@@ -2,8 +2,6 @@ import SwiftUI
 
 struct LockOverlayView: View {
     @ObservedObject var content: OverlayContent
-
-    // Local visual state only — shake animation
     @State private var shakeOffset: CGFloat = 0
 
     var body: some View {
@@ -25,32 +23,25 @@ struct LockOverlayView: View {
                     .font(.subheadline)
                     .foregroundColor(.gray)
 
-                // Auth status area
-                if content.isAuthenticating {
-                    // Waiting for finger / password — show spinner, no button
-                    ProgressView()
-                        .progressViewStyle(.circular)
-                        .tint(.white)
-                        .scaleEffect(1.3)
-                        .padding(.top, 4)
-                } else {
-                    // Either first load (shouldn't stay long) or retry after failure
-                    Button(action: startAuth) {
-                        HStack(spacing: 8) {
-                            Image(systemName: "touchid")
-                            Text(content.errorMessage == nil ? "Unlock with Touch ID" : "Try Again")
-                        }
-                        .font(.headline)
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 24)
-                        .padding(.vertical, 12)
-                        .background(.ultraThinMaterial)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                // Always show the button — no spinner swap.
+                // It dims while Touch ID is running and becomes tappable on failure.
+                Button(action: startAuth) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "touchid")
+                        Text(content.errorMessage == nil ? "Unlock with Touch ID" : "Try Again")
                     }
-                    .buttonStyle(.plain)
+                    .font(.headline)
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 12)
+                    .background(.ultraThinMaterial)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
                 }
+                .buttonStyle(.plain)
+                .disabled(content.isAuthenticating)
+                .opacity(content.isAuthenticating ? 0.45 : 1.0)
+                .animation(.easeInOut(duration: 0.15), value: content.isAuthenticating)
 
-                // Error message with shake
                 if let error = content.errorMessage {
                     Text(error)
                         .font(.caption)
@@ -61,14 +52,12 @@ struct LockOverlayView: View {
                 }
             }
         }
-        // Auto-trigger Touch ID every time this overlay is shown (authTrigger increments)
         .onChange(of: content.authTrigger) { _ in
             startAuth()
         }
     }
 
     private func startAuth() {
-        // Shared flag — only one auth in flight across all panels
         guard !content.isAuthenticating else { return }
         content.isAuthenticating = true
         content.errorMessage = nil
@@ -86,13 +75,13 @@ struct LockOverlayView: View {
 
     private func triggerShake() {
         let a: CGFloat = 8
-        withAnimation(.easeOut(duration: 0.06))        { shakeOffset =  a }
+        withAnimation(.easeOut(duration: 0.06))    { shakeOffset =  a }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
-        withAnimation(.easeInOut(duration: 0.06))      { shakeOffset = -a }
+        withAnimation(.easeInOut(duration: 0.06))  { shakeOffset = -a }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
-        withAnimation(.easeInOut(duration: 0.06))      { shakeOffset =  a * 0.5 }
+        withAnimation(.easeInOut(duration: 0.06))  { shakeOffset =  a * 0.5 }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
-        withAnimation(.easeIn(duration: 0.06))         { shakeOffset =  0 }
+        withAnimation(.easeIn(duration: 0.06))     { shakeOffset =  0 }
         }}}
     }
 }
