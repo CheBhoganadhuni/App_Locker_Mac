@@ -12,9 +12,10 @@ class AuthManager {
         isRunning = true
 
         let context = LAContext()
+        // Biometrics only — no password fallback so a shared laptop password can't bypass the lock.
         context.evaluatePolicy(
-            .deviceOwnerAuthentication,
-            localizedReason: "Unlock this app with Touch ID or your password"
+            .deviceOwnerAuthenticationWithBiometrics,
+            localizedReason: "Unlock with Touch ID"
         ) { [weak self] success, error in
             DispatchQueue.main.async {
                 self?.isRunning = false
