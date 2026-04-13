@@ -60,29 +60,43 @@ struct SettingsView: View {
         isScanning = true
 
         DispatchQueue.global(qos: .userInitiated).async {
-            let fm = FileManager.default
-            let appDir = URL(fileURLWithPath: "/Applications")
-            let urls = (try? fm.contentsOfDirectory(
-                at: appDir,
-                includingPropertiesForKeys: nil,
-                options: .skipsHiddenFiles
-            )) ?? []
+            // Scan both user-installed and Apple system apps
+            let scanDirs = [
+                "/Applications",
+                "/System/Applications",
+                "/System/Applications/Utilities",
+                "/Applications/Utilities",
+            ]
 
             var result: [AppInfo] = []
-            for url in urls where url.pathExtension == "app" {
-                guard
-                    let bundle = Bundle(url: url),
-                    let bundleID = bundle.bundleIdentifier
-                else { continue }
+            let fm = FileManager.default
 
-                let name = (bundle.infoDictionary?["CFBundleDisplayName"] as? String)
-                    ?? (bundle.infoDictionary?["CFBundleName"] as? String)
-                    ?? url.deletingPathExtension().lastPathComponent
+            for dir in scanDirs {
+                let dirURL = URL(fileURLWithPath: dir)
+                let urls = (try? fm.contentsOfDirectory(
+                    at: dirURL,
+                    includingPropertiesForKeys: nil,
+                    options: .skipsHiddenFiles
+                )) ?? []
 
-                let icon = NSWorkspace.shared.icon(forFile: url.path)
-                icon.size = NSSize(width: 32, height: 32)
+                for url in urls where url.pathExtension == "app" {
+                    guard
+                        let bundle = Bundle(url: url),
+                        let bundleID = bundle.bundleIdentifier
+                    else { continue }
 
-                result.append(AppInfo(name: name, bundleID: bundleID, icon: icon))
+                    // Skip duplicates (same bundle ID from multiple dirs)
+                    if result.contains(where: { $0.bundleID == bundleID }) { continue }
+
+                    let name = (bundle.infoDictionary?["CFBundleDisplayName"] as? String)
+                        ?? (bundle.infoDictionary?["CFBundleName"] as? String)
+                        ?? url.deletingPathExtension().lastPathComponent
+
+                    let icon = NSWorkspace.shared.icon(forFile: url.path)
+                    icon.size = NSSize(width: 32, height: 32)
+
+                    result.append(AppInfo(name: name, bundleID: bundleID, icon: icon))
+                }
             }
 
             result.sort {
@@ -97,7 +111,7 @@ struct SettingsView: View {
     }
 }
 
-// MARK: - Row
+// MARK: - App Row
 
 struct AppRow: View {
     let app: AppInfo
@@ -144,7 +158,7 @@ struct LoginItemToggle: View {
 
     var body: some View {
         Toggle("Launch at Login", isOn: $isEnabled)
-            .onChange(of: isEnabled) { _, newValue in
+            .onChange(of: isEnabled) { newValue in       // macOS 13 compatible
                 do {
                     if newValue {
                         try SMAppService.mainApp.register()
@@ -153,7 +167,6 @@ struct LoginItemToggle: View {
                     }
                 } catch {
                     print("[AppLocker] Login item error: \(error.localizedDescription)")
-                    // Revert on failure
                     isEnabled = (SMAppService.mainApp.status == .enabled)
                 }
             }
