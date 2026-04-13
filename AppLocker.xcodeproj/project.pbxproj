@@ -15,6 +15,7 @@
 		AA000006000000000000001A /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000006000000000000001B /* SettingsView.swift */; };
 		AA000007000000000000001A /* LockedApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000007000000000000001B /* LockedApp.swift */; };
 		AA000008000000000000001A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA000008000000000000001B /* Assets.xcassets */; };
+		AA000009000000000000011A /* LockOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000009000000000000011B /* LockOverlayView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -28,6 +29,7 @@
 		AA000008000000000000001B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		AA000009000000000000001B /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		AA000010000000000000001B /* AppLocker.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AppLocker.entitlements; sourceTree = "<group>"; };
+		AA000009000000000000011B /* LockOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockOverlayView.swift; sourceTree = "<group>"; };
 		AA000000000000000000000F /* AppLocker.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AppLocker.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -67,6 +69,7 @@
 				AA000004000000000000001B /* AuthManager.swift */,
 				AA000005000000000000001B /* OverlayWindowController.swift */,
 				AA000006000000000000001B /* SettingsView.swift */,
+				AA000009000000000000011B /* LockOverlayView.swift */,
 				AA000000FFFFFFFFFFFFFFFE /* Models */,
 				AA000008000000000000001B /* Assets.xcassets */,
 				AA000009000000000000001B /* Info.plist */,
@@ -159,6 +162,7 @@
 				AA000005000000000000001A /* OverlayWindowController.swift in Sources */,
 				AA000006000000000000001A /* SettingsView.swift in Sources */,
 				AA000007000000000000001A /* LockedApp.swift in Sources */,
+				AA000009000000000000011A /* LockOverlayView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

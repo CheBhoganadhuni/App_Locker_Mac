@@ -50,10 +50,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             let bundleID = app.bundleIdentifier
         else { return }
 
+        guard bundleID != Bundle.main.bundleIdentifier else { return }
+
         if LockManager.shared.isLocked(bundleID) {
-            print("Should show overlay for \(bundleID)")
-        } else {
-            print("App not locked, do nothing")
+            let appName = app.localizedName ?? bundleID
+            print("[AppLocker] Showing overlay for \(bundleID)")
+            OverlayWindowController.shared.showOverlay(appName: appName) {
+                print("[AppLocker] Auth succeeded — hiding overlay")
+                OverlayWindowController.shared.hideOverlay()
+            }
         }
     }
 
