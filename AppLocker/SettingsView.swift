@@ -60,16 +60,23 @@ struct SettingsView: View {
         isScanning = true
 
         DispatchQueue.global(qos: .userInitiated).async {
-            // Scan both user-installed and Apple system apps
-            let scanDirs = [
+            let fm = FileManager.default
+
+            var scanDirs: [String] = [
                 "/Applications",
                 "/System/Applications",
                 "/System/Applications/Utilities",
                 "/Applications/Utilities",
             ]
 
+            // Include the current user's ~/Applications folder if it exists
+            let userApps = fm.homeDirectoryForCurrentUser
+                .appendingPathComponent("Applications").path
+            if fm.fileExists(atPath: userApps) {
+                scanDirs.append(userApps)
+            }
+
             var result: [AppInfo] = []
-            let fm = FileManager.default
 
             for dir in scanDirs {
                 let dirURL = URL(fileURLWithPath: dir)
@@ -85,7 +92,7 @@ struct SettingsView: View {
                         let bundleID = bundle.bundleIdentifier
                     else { continue }
 
-                    // Skip duplicates (same bundle ID from multiple dirs)
+                    // Skip duplicates (same bundle ID found in multiple dirs)
                     if result.contains(where: { $0.bundleID == bundleID }) { continue }
 
                     let name = (bundle.infoDictionary?["CFBundleDisplayName"] as? String)
@@ -158,6 +165,12 @@ struct LoginItemToggle: View {
 
     var body: some View {
         Toggle("Launch at Login", isOn: $isEnabled)
+            .onAppear {
+                // Refresh from live system state — avoids desync if status changed
+                // externally (e.g., user toggled it in System Settings) while this
+                // view was off-screen.
+                isEnabled = (SMAppService.mainApp.status == .enabled)
+            }
             .onChange(of: isEnabled) { newValue in       // macOS 13 compatible
                 do {
                     if newValue {

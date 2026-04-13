@@ -6,19 +6,27 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var statusItem: NSStatusItem?
     private var settingsWindow: NSWindow?
-
-    private var currentOverlayBundleID: String?
-    private var sessionUnlockedBundleID: String?
     private var cancellables = Set<AnyCancellable>()
+
+    // MARK: - Lock State
+
+    /// Bundle ID currently undergoing Touch ID (one prompt at a time).
+    private var authInProgressForBundleID: String?
+
+    /// The NSRunningApplication being authenticated — held so we can unhide it on success.
+    private var authInProgressApp: NSRunningApplication?
+
+    /// Bundle ID that was just unlocked — cleared the moment ANY other regular app activates.
+    /// Exists solely to absorb the immediate macOS/Stage Manager re-activation that fires
+    /// right after a successful auth, so we don't instantly re-lock the app we just opened.
+    private var sessionUnlockedBundleID: String?
+
+    // MARK: - Lifecycle
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMenuBar()
         setupWorkspaceMonitoring()
         observeLockChanges()
-
-        // ── Hardcoded test locked app ──────────────────────────────────────
-        LockManager.shared.lock(bundleID: "net.whatsapp.WhatsApp")
-        print("[AppLocker] Locked apps: \(LockManager.shared.lockedBundleIDs)")
     }
 
     // MARK: - Menu Bar
@@ -58,7 +66,26 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                        name: NSWorkspace.didActivateApplicationNotification, object: nil)
         nc.addObserver(self, selector: #selector(handleAppTermination(_:)),
                        name: NSWorkspace.didTerminateApplicationNotification, object: nil)
-        print("[AppLocker] Workspace monitoring active.")
+        // Pre-hide locked apps the moment a Space/Stage Manager switch begins —
+        // fires before didActivateApplicationNotification so we beat the compositor.
+        nc.addObserver(self, selector: #selector(handleSpaceChange),
+                       name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+    }
+
+    /// Called when the user switches Space or Stage Manager group.
+    /// Pre-emptively hides every locked app that is currently running so there
+    /// is no visible frame of content before didActivateApplicationNotification fires.
+    @objc private func handleSpaceChange() {
+        let locked = LockManager.shared.lockedBundleIDs
+        for app in NSWorkspace.shared.runningApplications {
+            guard app.activationPolicy == .regular,
+                  let bid = app.bundleIdentifier,
+                  locked.contains(bid) else { continue }
+            // Skip apps that are already session-unlocked or mid-auth.
+            if sessionUnlockedBundleID == bid { continue }
+            if authInProgressForBundleID == bid { continue }
+            app.hide()
+        }
     }
 
     @objc private func handleAppActivation(_ notification: Notification) {
@@ -68,55 +95,83 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             bundleID != Bundle.main.bundleIdentifier
         else { return }
 
-        // While our overlay is showing, only a genuine user-initiated switch
-        // (activationPolicy == .regular) should be able to dismiss it.
-        // System auth dialogs like SecurityAgent use .accessory or .prohibited
-        // and must never dismiss the overlay — they caused the WhatsApp flash.
-        if OverlayWindowController.shared.isLocked && app.activationPolicy != .regular {
-            return
-        }
+        // Ignore system auth agents (SecurityAgent, biometric daemons) — they use
+        // .accessory or .prohibited policy. Letting them through would clear the
+        // session flag mid-auth and cause an infinite lock loop.
+        guard app.activationPolicy == .regular else { return }
 
-        // User switched away from the previously session-unlocked app → re-lock it
+        // A different app just became active → the previous unlock session is over.
+        // Next time the user returns to that app it will require auth again.
         if let unlocked = sessionUnlockedBundleID, unlocked != bundleID {
             sessionUnlockedBundleID = nil
         }
 
-        // Overlay showing for a different app → user navigated away → hide overlay
-        if let overlayID = currentOverlayBundleID, overlayID != bundleID {
-            currentOverlayBundleID = nil
-            OverlayWindowController.shared.hideOverlay()
-        }
-
         guard LockManager.shared.isLocked(bundleID) else { return }
 
-        // Already authenticated this session-visit → let them use the app
+        // Same app re-activated immediately after unlock (Stage Manager / split-view
+        // restoring focus) — let it through without re-prompting.
         if sessionUnlockedBundleID == bundleID { return }
 
-        // Show overlay + auto-trigger Touch ID
-        let appName = app.localizedName ?? bundleID
-        currentOverlayBundleID = bundleID
+        // Already showing a Touch ID prompt for this app — hide again and wait.
+        if authInProgressForBundleID == bundleID {
+            app.hide()
+            return
+        }
+
+        // Another app is mid-auth — hide this one silently; user must switch back
+        // after the current prompt resolves.
+        if authInProgressForBundleID != nil {
+            app.hide()
+            return
+        }
+
+        // ── Lock ──────────────────────────────────────────────────────────────
+        // Hide immediately — prevents any visible frame of app content.
+        app.hide()
+        authInProgressForBundleID = bundleID
+        authInProgressApp = app
         print("[AppLocker] Locking \(bundleID)")
 
-        OverlayWindowController.shared.showOverlay(appName: appName) { [weak self] in
+        // Trigger native Touch ID — no custom UI, no overlay.
+        AuthManager.shared.authenticate { [weak self] success, _ in
             guard let self else { return }
-            print("[AppLocker] Auth succeeded — unlocking \(bundleID)")
-            self.sessionUnlockedBundleID = bundleID
-            self.currentOverlayBundleID = nil
-            OverlayWindowController.shared.hideOverlay()
+            guard self.authInProgressForBundleID == bundleID else { return }
+
+            let lockedApp = self.authInProgressApp
+            self.authInProgressForBundleID = nil
+            self.authInProgressApp = nil
+
+            if success {
+                print("[AppLocker] Unlocked \(bundleID)")
+                // Set session flag BEFORE unhide so the re-activation this triggers
+                // is absorbed and doesn't start another auth cycle.
+                self.sessionUnlockedBundleID = bundleID
+                // Restore the app: unhide its windows then bring it to front.
+                guard let lockedApp, !lockedApp.isTerminated else { return }
+                lockedApp.unhide()
+                if #available(macOS 14.0, *) {
+                    lockedApp.activate()
+                } else {
+                    lockedApp.activate(options: [])
+                }
+            } else {
+                print("[AppLocker] Auth failed — \(bundleID) stays hidden")
+                // App stays hidden; user must switch to it again to retry.
+            }
         }
     }
 
     @objc private func handleAppTermination(_ notification: Notification) {
         guard
             let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-            let bundleID = app.bundleIdentifier,
-            bundleID == currentOverlayBundleID
+            let bundleID = app.bundleIdentifier
         else { return }
 
-        print("[AppLocker] Locked app terminated — hiding overlay")
-        currentOverlayBundleID = nil
-        sessionUnlockedBundleID = nil
-        OverlayWindowController.shared.hideOverlay()
+        if sessionUnlockedBundleID == bundleID { sessionUnlockedBundleID = nil }
+        if authInProgressForBundleID == bundleID {
+            authInProgressForBundleID = nil
+            authInProgressApp = nil
+        }
     }
 
     // MARK: - Settings Window
@@ -133,6 +188,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             window.isReleasedWhenClosed = false
             settingsWindow = window
         }
-        settingsWindow?.orderFrontRegardless()
+        settingsWindow?.makeKeyAndOrderFront(nil)
+        if #available(macOS 14.0, *) {
+            NSApp.activate()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+        }
     }
 }
