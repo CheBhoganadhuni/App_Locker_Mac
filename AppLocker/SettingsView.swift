@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import ServiceManagement
 
 struct AppInfo: Identifiable {
     let id = UUID()
@@ -24,8 +25,14 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationStack {
-            List(filteredApps) { app in
-                AppRow(app: app)
+            List {
+                ForEach(filteredApps) { app in
+                    AppRow(app: app)
+                }
+
+                Section {
+                    LoginItemToggle()
+                }
             }
             .searchable(text: $searchText, prompt: "Search apps")
             .navigationTitle("Locked Apps (\(lockManager.lockedBundleIDs.count))")
@@ -127,5 +134,28 @@ struct AppRow: View {
             .labelsHidden()
         }
         .padding(.vertical, 2)
+    }
+}
+
+// MARK: - Login Item
+
+struct LoginItemToggle: View {
+    @State private var isEnabled: Bool = (SMAppService.mainApp.status == .enabled)
+
+    var body: some View {
+        Toggle("Launch at Login", isOn: $isEnabled)
+            .onChange(of: isEnabled) { _, newValue in
+                do {
+                    if newValue {
+                        try SMAppService.mainApp.register()
+                    } else {
+                        try SMAppService.mainApp.unregister()
+                    }
+                } catch {
+                    print("[AppLocker] Login item error: \(error.localizedDescription)")
+                    // Revert on failure
+                    isEnabled = (SMAppService.mainApp.status == .enabled)
+                }
+            }
     }
 }

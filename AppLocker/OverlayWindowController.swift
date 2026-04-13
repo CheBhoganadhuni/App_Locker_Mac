@@ -11,14 +11,17 @@ class OverlayWindowController {
     // MARK: - Public API
 
     func showOverlay(appName: String, onUnlock: @escaping () -> Void) {
-        // Dismiss any existing overlay first
         hideOverlay()
 
         for screen in NSScreen.screens {
             let panel = makePanel(for: screen, appName: appName, onUnlock: onUnlock)
             panels.append(panel)
-            panel.orderFrontRegardless()
         }
+
+        // Make the first panel key so it captures all keyboard/mouse input
+        panels.first?.makeKeyAndOrderFront(nil)
+        panels.dropFirst().forEach { $0.orderFrontRegardless() }
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     func hideOverlay() {
@@ -44,6 +47,7 @@ class OverlayWindowController {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.ignoresMouseEvents = false
+        panel.isMovableByWindowBackground = false
         panel.isReleasedWhenClosed = false
 
         // Blur background
@@ -53,7 +57,7 @@ class OverlayWindowController {
         visualEffect.state = .active
         visualEffect.autoresizingMask = [.width, .height]
 
-        // SwiftUI overlay on top of blur
+        // SwiftUI overlay content
         let overlayView = LockOverlayView(appName: appName, onUnlock: onUnlock)
         let hostingView = NSHostingView(rootView: overlayView)
         hostingView.frame = screen.frame
