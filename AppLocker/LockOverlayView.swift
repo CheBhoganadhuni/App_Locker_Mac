@@ -1,12 +1,10 @@
 import SwiftUI
 
 struct LockOverlayView: View {
-    let appName: String
-    var onUnlock: () -> Void
+    @ObservedObject var content: OverlayContent
 
-    @State private var errorMessage: String? = nil
+    // Local visual state only — shake animation
     @State private var shakeOffset: CGFloat = 0
-    @State private var isAuthenticating = false
 
     var body: some View {
         ZStack {
@@ -18,7 +16,7 @@ struct LockOverlayView: View {
                     .font(.system(size: 64))
                     .foregroundColor(.white)
 
-                Text(appName)
+                Text(content.appName)
                     .font(.largeTitle)
                     .fontWeight(.bold)
                     .foregroundColor(.white)
@@ -27,59 +25,74 @@ struct LockOverlayView: View {
                     .font(.subheadline)
                     .foregroundColor(.gray)
 
-                if let error = errorMessage {
+                // Auth status area
+                if content.isAuthenticating {
+                    // Waiting for finger / password — show spinner, no button
+                    ProgressView()
+                        .progressViewStyle(.circular)
+                        .tint(.white)
+                        .scaleEffect(1.3)
+                        .padding(.top, 4)
+                } else {
+                    // Either first load (shouldn't stay long) or retry after failure
+                    Button(action: startAuth) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "touchid")
+                            Text(content.errorMessage == nil ? "Unlock with Touch ID" : "Try Again")
+                        }
+                        .font(.headline)
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 12)
+                        .background(.ultraThinMaterial)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                // Error message with shake
+                if let error = content.errorMessage {
                     Text(error)
                         .font(.caption)
-                        .foregroundColor(.red)
+                        .foregroundColor(.red.opacity(0.9))
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 40)
                         .offset(x: shakeOffset)
                 }
-
-                Button(action: requestAuth) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "touchid")
-                        Text("Unlock with Touch ID")
-                    }
-                    .font(.headline)
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 12)
-                    .background(.ultraThinMaterial)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                }
-                .buttonStyle(.plain)
-                .disabled(isAuthenticating)
             }
+        }
+        // Auto-trigger Touch ID every time this overlay is shown (authTrigger increments)
+        .onChange(of: content.authTrigger) { _ in
+            startAuth()
         }
     }
 
-    private func requestAuth() {
-        isAuthenticating = true
-        errorMessage = nil
+    private func startAuth() {
+        // Shared flag — only one auth in flight across all panels
+        guard !content.isAuthenticating else { return }
+        content.isAuthenticating = true
+        content.errorMessage = nil
 
         AuthManager.shared.authenticate { success, error in
-            isAuthenticating = false
+            content.isAuthenticating = false
             if success {
-                onUnlock()
+                content.onUnlock?()
             } else {
-                errorMessage = error
+                content.errorMessage = error
                 triggerShake()
             }
         }
     }
 
     private func triggerShake() {
-        let amplitude: CGFloat = 8
-        withAnimation(.easeOut(duration: 0.06)) { shakeOffset = amplitude }
+        let a: CGFloat = 8
+        withAnimation(.easeOut(duration: 0.06))        { shakeOffset =  a }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
-            withAnimation(.easeInOut(duration: 0.06)) { shakeOffset = -amplitude }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
-                withAnimation(.easeInOut(duration: 0.06)) { shakeOffset = amplitude * 0.5 }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
-                    withAnimation(.easeIn(duration: 0.06)) { shakeOffset = 0 }
-                }
-            }
-        }
+        withAnimation(.easeInOut(duration: 0.06))      { shakeOffset = -a }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+        withAnimation(.easeInOut(duration: 0.06))      { shakeOffset =  a * 0.5 }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+        withAnimation(.easeIn(duration: 0.06))         { shakeOffset =  0 }
+        }}}
     }
 }
