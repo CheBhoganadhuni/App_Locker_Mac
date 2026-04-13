@@ -7,8 +7,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var settingsWindow: NSWindow?
 
-    // Tracks which app's overlay is currently visible (nil = no overlay)
+    // Which app's overlay is currently on screen
     private var currentOverlayBundleID: String?
+    // Which app the user has already authenticated for this visit
+    // (cleared when they switch away, so it re-locks on return)
+    private var sessionUnlockedBundleID: String?
+
     private var cancellables = Set<AnyCancellable>()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -74,20 +78,35 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             bundleID != Bundle.main.bundleIdentifier
         else { return }
 
-        if LockManager.shared.isLocked(bundleID) {
-            // Show (or re-show) overlay for this locked app
-            currentOverlayBundleID = bundleID
-            let appName = app.localizedName ?? bundleID
-            print("[AppLocker] Showing overlay for \(bundleID)")
-            OverlayWindowController.shared.showOverlay(appName: appName) { [weak self] in
-                print("[AppLocker] Auth succeeded — hiding overlay")
-                self?.currentOverlayBundleID = nil
-                OverlayWindowController.shared.hideOverlay()
-            }
-        } else if currentOverlayBundleID != nil {
-            // User switched away from the locked app — hide the overlay
-            print("[AppLocker] User left locked app — hiding overlay")
+        // If user switched away from the app they previously unlocked → re-lock it
+        if let unlocked = sessionUnlockedBundleID, unlocked != bundleID {
+            print("[AppLocker] Left \(unlocked) — re-locking for next visit")
+            sessionUnlockedBundleID = nil
+        }
+
+        // If overlay is showing for a different app → hide it
+        if let overlayID = currentOverlayBundleID, overlayID != bundleID {
             currentOverlayBundleID = nil
+            OverlayWindowController.shared.hideOverlay()
+        }
+
+        guard LockManager.shared.isLocked(bundleID) else { return }
+
+        // Already authenticated for this visit — let them in without re-showing
+        if sessionUnlockedBundleID == bundleID {
+            return
+        }
+
+        // Show overlay
+        let appName = app.localizedName ?? bundleID
+        currentOverlayBundleID = bundleID
+        print("[AppLocker] Showing overlay for \(bundleID)")
+
+        OverlayWindowController.shared.showOverlay(appName: appName) { [weak self] in
+            guard let self else { return }
+            print("[AppLocker] Auth succeeded — unlocking \(bundleID) for this visit")
+            self.sessionUnlockedBundleID = bundleID   // don't re-show until they leave
+            self.currentOverlayBundleID = nil
             OverlayWindowController.shared.hideOverlay()
         }
     }
@@ -101,6 +120,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         print("[AppLocker] Locked app terminated — hiding overlay")
         currentOverlayBundleID = nil
+        sessionUnlockedBundleID = nil
         OverlayWindowController.shared.hideOverlay()
     }
 

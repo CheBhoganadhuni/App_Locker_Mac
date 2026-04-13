@@ -1,10 +1,16 @@
 import AppKit
 import SwiftUI
 
+// NSPanel subclass so makeKeyAndOrderFront actually works on a borderless panel
+private class LockPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
 class OverlayWindowController {
     static let shared = OverlayWindowController()
 
-    private var panels: [NSPanel] = []
+    private var panels: [LockPanel] = []
 
     private init() {}
 
@@ -18,7 +24,6 @@ class OverlayWindowController {
             panels.append(panel)
         }
 
-        // Make the first panel key so it captures all keyboard/mouse input
         panels.first?.makeKeyAndOrderFront(nil)
         panels.dropFirst().forEach { $0.orderFrontRegardless() }
         NSApp.activate(ignoringOtherApps: true)
@@ -35,8 +40,8 @@ class OverlayWindowController {
         for screen: NSScreen,
         appName: String,
         onUnlock: @escaping () -> Void
-    ) -> NSPanel {
-        let panel = NSPanel(
+    ) -> LockPanel {
+        let panel = LockPanel(
             contentRect: screen.frame,
             styleMask: .borderless,
             backing: .buffered,
@@ -50,14 +55,12 @@ class OverlayWindowController {
         panel.isMovableByWindowBackground = false
         panel.isReleasedWhenClosed = false
 
-        // Blur background
         let visualEffect = NSVisualEffectView(frame: screen.frame)
         visualEffect.material = .fullScreenUI
         visualEffect.blendingMode = .behindWindow
         visualEffect.state = .active
         visualEffect.autoresizingMask = [.width, .height]
 
-        // SwiftUI overlay content
         let overlayView = LockOverlayView(appName: appName, onUnlock: onUnlock)
         let hostingView = NSHostingView(rootView: overlayView)
         hostingView.frame = screen.frame
