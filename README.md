@@ -88,12 +88,19 @@ The handler receives the `NSRunningApplication` that just activated, checks its 
 
 When a locked app activates:
 
-1. `app.hide()` is called **immediately** — this sends a hide signal to the app before any content can settle on screen
-2. `AuthManager` triggers a native Touch ID prompt via `LocalAuthentication`
-3. On **success**: a session flag is set, then `app.unhide()` + `app.activate()` restores the app naturally
-4. On **failure**: the app stays hidden; the user must switch back to it to try again
+1. `app.hide()` is called **immediately** — suppresses any brief flash before the kill lands
+2. `app.forceTerminate()` kills the process entirely (`kill -9`) — no dock dot, no Stage Manager thumbnail, nothing to peek at
+3. `AuthManager` triggers a native Touch ID prompt via `LocalAuthentication`
+4. On **success**: `NSWorkspace.openApplication(at: bundleURL)` cold-relaunches the app
+5. On **failure/cancel**: nothing — the app is already dead, no further action needed
 
-The session flag (`sessionUnlockedBundleID`) exists for one reason only: macOS (especially Stage Manager) fires another activation event for the app immediately after you restore it. Without the flag, AppLocker would instantly re-lock the app it just unlocked. The flag is cleared the moment any *other* app activates — so the lock is fully reinstated the next time you leave and come back.
+**Why kill instead of hide?** The original `hide()`/`unhide()` approach kept the process alive in RAM. This created two bypass paths: clicking the dock icon re-activated (and briefly flashed) the hidden process, and Stage Manager thumbnails could sometimes render live app content behind the Touch ID prompt. `forceTerminate()` closes both holes — a dead process has no windows, no dock presence, and no Stage Manager content.
+
+**Cold start on unlock:** Because the process was destroyed, the app reloads from disk on successful auth (same as a fresh launch). For communication apps like WhatsApp the state is server-synced so nothing is lost. For any locked app, if you don't know the fingerprint you never experience the relaunch at all.
+
+**Session tracking:** Two flags prevent re-locking after a successful auth:
+- `pendingRelaunchBundleIDs` — absorbs the activation event from the cold-start launch. Stored as a `Set` so it isn't wiped by macOS briefly activating Finder while the app loads.
+- `sessionUnlockedBundleID` — handles Stage Manager or split-view re-focusing the app during the same session. Cleared the moment any *other* app activates, so the lock reinstates fully the next time you leave and come back.
 
 ---
 
@@ -209,15 +216,16 @@ AppLocker.entitlements      Sandbox disabled (required for cross-app control)
 ```
 App activates (NSWorkspace notification)
   │
-  ├─ activationPolicy != .regular? → ignore (system daemon, skip)
-  ├─ not in locked set?            → ignore
-  ├─ sessionUnlockedBundleID matches? → let through (absorb Stage Manager re-activation)
+  ├─ activationPolicy != .regular?     → ignore (system daemon)
+  ├─ not in locked set?                → ignore
+  ├─ pendingRelaunchBundleIDs matches? → let through, start session (absorb cold-start activation)
+  ├─ sessionUnlockedBundleID matches?  → let through (absorb Stage Manager re-focus)
   │
-  └─ app.hide()  ← instant, before any content renders
+  └─ app.hide() + app.forceTerminate()  ← process is gone, no content, no dock dot
        │
        └─ Touch ID prompt (native, no custom UI)
-            ├─ Success → set session flag → app.unhide() + app.activate()
-            └─ Failure → app stays hidden, user must re-activate to retry
+            ├─ Success → pendingRelaunchBundleIDs.insert → NSWorkspace.openApplication (cold relaunch)
+            └─ Failure → do nothing (app already dead, user must click to retry)
 ```
 
 ---
@@ -257,6 +265,15 @@ Then `source ~/.zshrc`.
 ### Hide the Menu Bar Icon (optional)
 
 Use [Ice](https://github.com/jordanbaird/Ice) (free) to move the AppLocker icon to the "Always Hidden" section. The app will run completely invisibly — no Dock icon, no menu bar icon, no visible trace.
+
+### How the Lock Works (and what to expect)
+
+When you switch to a locked app, AppLocker **kills the process immediately** before prompting Touch ID. This means:
+
+- No dock dot while the prompt is showing — the app is truly gone
+- No way to peek at content through Stage Manager or dock clicks
+- After a successful fingerprint, the app **cold-starts** (same as launching it fresh). For WhatsApp, Telegram, iMessage, etc. this is seamless — everything syncs from the server. For local-state apps (e.g. a text editor with unsaved work) the unsaved content would be lost, so keep that in mind when choosing what to lock
+- Clicking **Cancel** or using "Use Password" (which won't work — biometrics only) on the Touch ID prompt leaves the app dead. Just click it in the dock to try again
 
 ### Notification Privacy (optional)
 
