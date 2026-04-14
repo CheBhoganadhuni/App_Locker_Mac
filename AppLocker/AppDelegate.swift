@@ -13,12 +13,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// Bundle ID currently undergoing Touch ID (one prompt at a time).
     private var authInProgressForBundleID: String?
 
-    /// The NSRunningApplication being authenticated — held so we can unhide it on success.
-    private var authInProgressApp: NSRunningApplication?
+    /// URL of the app being authenticated — used to relaunch it on success after it's killed.
+    private var authInProgressAppURL: URL?
 
-    /// Bundle ID that was just unlocked — cleared the moment ANY other regular app activates.
-    /// Exists solely to absorb the immediate macOS/Stage Manager re-activation that fires
-    /// right after a successful auth, so we don't instantly re-lock the app we just opened.
+    /// Bundle IDs that AppLocker intentionally force-terminated for auth.
+    /// Prevents handleAppTermination from cancelling the in-progress auth state
+    /// when we ourselves are the ones killing the app.
+    private var intentionallyKilledBundleIDs = Set<String>()
+
+    /// Apps we relaunched after successful auth, waiting for their first activation.
+    /// Not cleared by intermediate activations (Finder briefly focusing while the app
+    /// cold-starts), unlike sessionUnlockedBundleID.
+    private var pendingRelaunchBundleIDs = Set<String>()
+
+    /// Bundle ID active in the current unlock session — cleared when the user switches
+    /// to a different app, so returning to the locked app later re-prompts Touch ID.
     private var sessionUnlockedBundleID: String?
 
     // MARK: - Lifecycle
@@ -88,8 +97,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         guard LockManager.shared.isLocked(bundleID) else { return }
 
-        // Same app re-activated immediately after unlock (Stage Manager / split-view
-        // restoring focus) — let it through without re-prompting.
+        // This is the first activation of a freshly relaunched app after successful auth.
+        // Checked before sessionUnlockedBundleID because macOS often briefly activates
+        // Finder while the app cold-starts, which would have cleared sessionUnlockedBundleID.
+        if pendingRelaunchBundleIDs.contains(bundleID) {
+            pendingRelaunchBundleIDs.remove(bundleID)
+            sessionUnlockedBundleID = bundleID
+            return
+        }
+
+        // Same app re-focused during the current unlock session (Stage Manager, split-view).
         if sessionUnlockedBundleID == bundleID { return }
 
         // Already showing a Touch ID prompt for this app — hide again and wait.
@@ -106,37 +123,44 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         // ── Lock ──────────────────────────────────────────────────────────────
-        // Hide immediately — prevents any visible frame of app content.
+        // Grab the app URL before killing it; bail if unavailable (shouldn't happen).
+        guard let appURL = app.bundleURL else {
+            app.hide()
+            return
+        }
+
+        // Kill the app immediately so it can't be accessed via dock click, Stage Manager,
+        // or any other path while the Touch ID prompt is open.  hide() first to suppress
+        // any brief flash, then forceTerminate() to actually remove it.
         app.hide()
         authInProgressForBundleID = bundleID
-        authInProgressApp = app
-        print("[AppLocker] Locking \(bundleID)")
+        authInProgressAppURL = appURL
+        intentionallyKilledBundleIDs.insert(bundleID)
+        app.forceTerminate()
+        print("[AppLocker] Killed and locking \(bundleID)")
 
         // Trigger native Touch ID — no custom UI, no overlay.
         AuthManager.shared.authenticate { [weak self] success, _ in
             guard let self else { return }
             guard self.authInProgressForBundleID == bundleID else { return }
 
-            let lockedApp = self.authInProgressApp
+            let appURL = self.authInProgressAppURL
             self.authInProgressForBundleID = nil
-            self.authInProgressApp = nil
+            self.authInProgressAppURL = nil
 
             if success {
-                print("[AppLocker] Unlocked \(bundleID)")
-                // Set session flag BEFORE unhide so the re-activation this triggers
-                // is absorbed and doesn't start another auth cycle.
-                self.sessionUnlockedBundleID = bundleID
-                // Restore the app: unhide its windows then bring it to front.
-                guard let lockedApp, !lockedApp.isTerminated else { return }
-                lockedApp.unhide()
-                if #available(macOS 14.0, *) {
-                    lockedApp.activate()
-                } else {
-                    lockedApp.activate(options: [])
-                }
+                print("[AppLocker] Unlocked \(bundleID) — relaunching")
+                // Mark as pending relaunch BEFORE opening so the activation event
+                // is absorbed even if Finder briefly steals focus during cold-start.
+                self.pendingRelaunchBundleIDs.insert(bundleID)
+                guard let appURL else { return }
+                NSWorkspace.shared.openApplication(
+                    at: appURL,
+                    configuration: NSWorkspace.OpenConfiguration()
+                ) { _, _ in }
             } else {
-                print("[AppLocker] Auth failed — \(bundleID) stays hidden")
-                // App stays hidden; user must switch to it again to retry.
+                print("[AppLocker] Auth failed — \(bundleID) remains terminated")
+                // App is already dead; user must click it again to retry.
             }
         }
     }
@@ -148,9 +172,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         else { return }
 
         if sessionUnlockedBundleID == bundleID { sessionUnlockedBundleID = nil }
+
+        // If we intentionally killed this app for auth, don't cancel the in-progress
+        // auth state — the Touch ID prompt is still showing and we need to relaunch on success.
+        if intentionallyKilledBundleIDs.contains(bundleID) {
+            intentionallyKilledBundleIDs.remove(bundleID)
+            return
+        }
+
         if authInProgressForBundleID == bundleID {
             authInProgressForBundleID = nil
-            authInProgressApp = nil
+            authInProgressAppURL = nil
         }
     }
 
